@@ -8,7 +8,7 @@ import {
 } from '../types';
 import { normalizeSpanishDate } from './dateFilter';
 import { normalizeHideStatusFilters } from './listingFilters';
-import { createSampleInvoices } from './billing';
+import { normalizeInvoicesForPlan } from './billing';
 import { sanitizeSavedFilters } from './savedFilters';
 
 export const ADMIN_EMAILS = new Set([
@@ -152,7 +152,7 @@ export function createEmptyUserAccountData(
   const isAdmin = ADMIN_EMAILS.has(user.email.trim().toLowerCase());
   const role = getDefaultRoleForEmail(user.email);
   const plan = getDefaultPlanForEmail(user.email);
-  const initialInvoices = createSampleInvoices(new Date(), !isAdmin && plan === 'freemium');
+  const initialInvoices = normalizeInvoicesForPlan([], plan, isAdmin);
 
   return {
     ownerId: user.uid,
@@ -201,18 +201,7 @@ export function loadUserAccountData(user: AuthSessionUser): UserAccountData {
       : getDefaultPlanForEmail(user.email);
     const isAdmin = ADMIN_EMAILS.has(user.email.trim().toLowerCase());
     const storedInvoices = Array.isArray(parsed.invoices) ? parsed.invoices : [];
-    const invoices =
-      storedInvoices.length === 0
-        ? createSampleInvoices(new Date(), !isAdmin && resolvedPlan === 'freemium')
-        : storedInvoices.length === 1 &&
-          storedInvoices[0].status === 'Pendiente' &&
-          !storedInvoices[0].paidAt &&
-          !storedInvoices[0].id.startsWith('sim-')
-        ? [
-            storedInvoices[0],
-            ...createSampleInvoices(new Date(), false),
-          ]
-        : storedInvoices;
+    const invoices = normalizeInvoicesForPlan(storedInvoices, resolvedPlan, isAdmin);
 
     return {
       ...base,

@@ -339,12 +339,12 @@ test('shouldAutoShowQueMeDiraPromo respects active game, never-show-again, sessi
   );
 });
 
-test('aiSettings keeps all AI features off by default and gates each feature strictly by masterEnabled', () => {
-  assert.equal(DEFAULT_AI_SETTINGS.masterEnabled, false);
+test('aiSettings enables only Lupita by default and gates each feature strictly by masterEnabled', () => {
+  assert.equal(DEFAULT_AI_SETTINGS.masterEnabled, true);
   assert.equal(isAiFeatureActive(DEFAULT_AI_SETTINGS, 'screenshotExtraction'), false);
-  assert.equal(isAiFeatureActive(DEFAULT_AI_SETTINGS, 'lupaAssistant'), false);
+  assert.equal(isAiFeatureActive(DEFAULT_AI_SETTINGS, 'lupaAssistant'), true);
   assert.equal(isAiFeatureActive(DEFAULT_AI_SETTINGS, 'legalAi'), false);
-  assert.equal(countActiveAiFeatures(DEFAULT_AI_SETTINGS), 0);
+  assert.equal(countActiveAiFeatures(DEFAULT_AI_SETTINGS), 1);
 
   const partialMasterOff = sanitizeAiSettings({
     masterEnabled: false,

@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import {
   computeTaxBreakdown,
   createPendingInvoice,
+  createSingleSamplePaidInvoice,
   getNextInvoiceNumber,
   markInvoicePaid,
+  normalizeInvoicesForPlan,
   shouldSeedPendingInvoice,
 } from './billing';
 
@@ -45,4 +47,38 @@ test('shouldSeedPendingInvoice seeds only for non-admin freemium accounts with n
   assert.equal(shouldSeedPendingInvoice(false, 'premium', []), false);
   const existing = createPendingInvoice([], 'Test', 29, new Date(2026, 11, 27));
   assert.equal(shouldSeedPendingInvoice(false, 'freemium', [existing]), false);
+});
+
+test('normalizeInvoicesForPlan returns 0 for freemium with only simulated invoices and preserves real invoices', () => {
+  const simOld = createSingleSamplePaidInvoice(new Date(2026, 9, 1));
+  const simNew = createSingleSamplePaidInvoice(new Date(2026, 11, 1));
+  assert.deepEqual(normalizeInvoicesForPlan([simOld, simNew], 'freemium', false), []);
+
+  const realInv = createPendingInvoice([], 'Desbloqueo contacto', 0.99, new Date(2026, 11, 28));
+  assert.deepEqual(
+    normalizeInvoicesForPlan([simOld, simNew, realInv], 'freemium', false),
+    [realInv]
+  );
+});
+
+test('normalizeInvoicesForPlan returns 1 paid invoice for premium with simulated or empty invoices', () => {
+  const simOld = createSingleSamplePaidInvoice(new Date(2026, 9, 1));
+  const simNew = createSingleSamplePaidInvoice(new Date(2026, 11, 1));
+  const normalized = normalizeInvoicesForPlan([simOld, simNew], 'premium', false);
+  assert.equal(normalized.length, 1);
+  assert.equal(normalized[0].id, simNew.id);
+  assert.equal(normalized[0].status, 'Pagada');
+
+  const fromEmpty = normalizeInvoicesForPlan([], 'premium', false, new Date(2026, 11, 30));
+  assert.equal(fromEmpty.length, 1);
+  assert.equal(fromEmpty[0].status, 'Pagada');
+
+  const realInv = markInvoicePaid(
+    createPendingInvoice([], 'Plan Premium', 29, new Date(2026, 11, 10)),
+    'Tarjeta'
+  );
+  assert.deepEqual(
+    normalizeInvoicesForPlan([simOld, realInv], 'premium', false),
+    [realInv]
+  );
 });

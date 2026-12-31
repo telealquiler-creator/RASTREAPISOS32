@@ -1321,9 +1321,18 @@ async function startServer() {
         );
       }
     } catch {
-      // fall through to safe default (all AI disabled until admin activates)
+      // fall through to safe default (only Lupita active until admin changes settings)
     }
-    return sanitizeServerAiSettings(null);
+    return {
+      masterEnabled: true,
+      features: {
+        screenshotExtraction: false,
+        lupaAssistant: true,
+        legalAi: false,
+      },
+      updatedAt: null,
+      updatedBy: null,
+    };
   })();
 
   app.get('/api/ai-settings', (_req: Request, res: Response) => {
@@ -1443,6 +1452,128 @@ async function startServer() {
       res.status(502).json({
         ok: false,
         error: 'No se pudieron extraer los datos de la imagen ahora mismo.',
+      });
+    }
+  });
+
+  app.post('/api/extract-property-from-screenshot', async (req: Request, res: Response) => {
+    const imageDataUrl =
+      typeof req.body?.imageDataUrl === 'string' ? req.body.imageDataUrl.trim() : '';
+    const match = imageDataUrl.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/);
+    if (!match) {
+      res.status(400).json({
+        ok: false,
+        error: 'Formato de imagen no válido. Usa PNG, JPG o WEBP.',
+      });
+      return;
+    }
+    const rawMime = match[1] === 'image/jpg' ? 'image/jpeg' : match[1];
+    const base64Data = match[2];
+    if (base64Data.length > 10_500_000) {
+      res.status(413).json({
+        ok: false,
+        error: 'La imagen es demasiado grande para analizarla.',
+      });
+      return;
+    }
+
+    if (!geminiClient) {
+      res.status(503).json({
+        ok: false,
+        error:
+          'Falta la clave de IA en el servidor para analizar la captura. Puedes rellenar el formulario manualmente.',
+      });
+      return;
+    }
+
+    try {
+      const interaction = await geminiClient.interactions.create({
+        model: 'gemini-helium',
+        input: [
+          {
+            type: 'image',
+            mime_type: rawMime,
+            data: base64Data,
+          },
+          {
+            type: 'text',
+            text:
+              'Analiza esta captura completa de una web inmobiliaria en España y extrae todos los datos visibles para dar de alta la propiedad. No inventes datos que no se vean. Si un dato numérico o booleano no aparece claro, déjalo vacío o null.',
+          },
+        ],
+        system_instruction:
+          'Eres un extractor estructurado de anuncios inmobiliarios en España. Devuelve solo JSON válido según el esquema. operation debe ser "Alquiler" o "Venta". type debe ser "Piso", "Habitación", "Estudio" o "Ático". price, areaSqm, rooms y bathrooms deben ser solo dígitos.',
+        generation_config: { thinking_level: 'low' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              operation: { type: 'string' },
+              type: { type: 'string' },
+              price: { type: 'string' },
+              city: { type: 'string' },
+              province: { type: 'string' },
+              neighborhood: { type: 'string' },
+              street: { type: 'string' },
+              streetNumber: { type: 'string' },
+              areaSqm: { type: 'string' },
+              rooms: { type: 'string' },
+              bathrooms: { type: 'string' },
+              hasElevator: { type: 'boolean' },
+              isFurnished: { type: 'boolean' },
+              hasTerrace: { type: 'boolean' },
+              hasAirConditioning: { type: 'boolean' },
+              advertiserName: { type: 'string' },
+              phoneFull: { type: 'string' },
+              description: { type: 'string' },
+              isParticular: { type: 'boolean' },
+              summary: { type: 'string' },
+            },
+            required: ['summary'],
+          },
+        },
+      });
+
+      const rawJson = (interaction.output_text || '').trim();
+      const parsed = rawJson ? (JSON.parse(rawJson) as Record<string, unknown>) : {};
+      const str = (key: string, max: number) =>
+        typeof parsed[key] === 'string' ? (parsed[key] as string).trim().slice(0, max) : '';
+      const boolOpt = (key: string): boolean | null =>
+        typeof parsed[key] === 'boolean' ? (parsed[key] as boolean) : null;
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        data: {
+          operation: str('operation', 20),
+          type: str('type', 20),
+          price: str('price', 20),
+          city: str('city', 80),
+          province: str('province', 80),
+          neighborhood: str('neighborhood', 80),
+          street: str('street', 120),
+          streetNumber: str('streetNumber', 20),
+          areaSqm: str('areaSqm', 12),
+          rooms: str('rooms', 6),
+          bathrooms: str('bathrooms', 6),
+          hasElevator: boolOpt('hasElevator'),
+          isFurnished: boolOpt('isFurnished'),
+          hasTerrace: boolOpt('hasTerrace'),
+          hasAirConditioning: boolOpt('hasAirConditioning'),
+          advertiserName: str('advertiserName', 80),
+          phoneFull: str('phoneFull', 40),
+          description: str('description', 1600),
+          isParticular: boolOpt('isParticular'),
+          summary: str('summary', 320),
+        },
+      });
+    } catch {
+      res.status(502).json({
+        ok: false,
+        error: 'No se pudieron analizar los datos de la captura ahora mismo.',
       });
     }
   });

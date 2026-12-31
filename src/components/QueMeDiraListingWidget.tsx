@@ -105,6 +105,9 @@ interface QueMeDiraListingWidgetProps {
     extras?: ResolveBetExtras
   ) => void;
   onOpenFullGame: () => void;
+  defaultExpanded?: boolean;
+  hideHeaderToggle?: boolean;
+  onBetConfirmed?: () => void;
 }
 
 export function QueMeDiraListingWidget({
@@ -127,8 +130,14 @@ export function QueMeDiraListingWidget({
   onPlaceBet,
   onResolveBet,
   onOpenFullGame,
+  defaultExpanded = false,
+  hideHeaderToggle = false,
+  onBetConfirmed,
 }: QueMeDiraListingWidgetProps) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(Boolean(defaultExpanded));
+  useEffect(() => {
+    if (defaultExpanded) setExpanded(true);
+  }, [defaultExpanded]);
   const [saveAsDefault, setSaveAsDefault] = useState(true);
   const [starQuestionId, setStarQuestionId] = useState<string | undefined>(undefined);
   const [channel, setChannel] = useState<ContactChannel>('whatsapp');
@@ -715,52 +724,64 @@ export function QueMeDiraListingWidget({
 
   // Active & ready to bet
   return (
-    <div className="mt-2.5 rounded-xl border border-amber-300 bg-[#fffbeb]">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-        <button
-          type="button"
-          onClick={() => setExpanded((prev) => !prev)}
-          aria-expanded={expanded}
-          className="flex flex-wrap items-center gap-1.5 text-left text-[11.5px] font-extrabold text-[#92400e]"
-        >
-          <Coins className="h-3.5 w-3.5 text-[#d97706]" aria-hidden="true" />
-          <span>¿QUÉ ME DIRÁ? · {typeBadgeLabel}</span>
-          <span className="rounded bg-amber-200/70 px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums">
-            {questions.length} preg. · {availableRas} RAS disp.
-          </span>
-          {gameOptions.enableStreakAndRanks && rankStreak.streakBonusReady && (
-            <span className="inline-flex items-center gap-0.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-900">
-              <Flame className="h-3 w-3" aria-hidden="true" />
-              Racha x1.5
+    <div
+      className={
+        hideHeaderToggle
+          ? 'rounded-xl border border-amber-200 bg-white'
+          : 'mt-2.5 rounded-xl border border-amber-300 bg-[#fffbeb]'
+      }
+    >
+      {!hideHeaderToggle && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            aria-expanded={expanded}
+            className="flex flex-wrap items-center gap-1.5 text-left text-[11.5px] font-extrabold text-[#92400e]"
+          >
+            <Coins className="h-3.5 w-3.5 text-[#d97706]" aria-hidden="true" />
+            <span>¿QUÉ ME DIRÁ? · {typeBadgeLabel}</span>
+            <span className="rounded bg-amber-200/70 px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums">
+              {questions.length} preg. · {availableRas} RAS disp.
             </span>
-          )}
-          {expanded ? (
-            <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-          ) : (
-            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-          )}
-        </button>
+            {gameOptions.enableStreakAndRanks && rankStreak.streakBonusReady && (
+              <span className="inline-flex items-center gap-0.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-900">
+                <Flame className="h-3 w-3" aria-hidden="true" />
+                Racha x1.5
+              </span>
+            )}
+            {expanded ? (
+              <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </button>
 
-        <div className="flex items-center gap-2 text-[10.5px]">
-          <button
-            type="button"
-            onClick={onOpenFullGame}
-            className="font-bold text-[#0073b7] hover:underline"
-          >
-            Opciones / Plantilla
-          </button>
-          <button
-            type="button"
-            onClick={() => onSetEnabled(false)}
-            className="font-semibold text-[#78350f] hover:underline"
-          >
-            Desactivar
-          </button>
+          <div className="flex items-center gap-2 text-[10.5px]">
+            <button
+              type="button"
+              onClick={onOpenFullGame}
+              className="font-bold text-[#0073b7] hover:underline"
+            >
+              Opciones / Plantilla
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetEnabled(false)}
+              className="font-semibold text-[#78350f] hover:underline"
+            >
+              Desactivar
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
-      {expanded && (
-        <div className="space-y-2.5 border-t border-amber-200 bg-white px-3 py-2.5">
+      {(expanded || hideHeaderToggle) && (
+        <div
+          className={`space-y-2.5 bg-white px-3 py-2.5 ${
+            hideHeaderToggle ? 'rounded-xl' : 'border-t border-amber-200'
+          }`}
+        >
           {/* Conditional signals */}
           {conditionalHints.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
@@ -1222,6 +1243,7 @@ export function QueMeDiraListingWidget({
                       : undefined,
                 });
                 setExpanded(false);
+                onBetConfirmed?.();
               }}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#d97706] px-3 text-[11px] font-extrabold text-white hover:bg-[#b45309] disabled:opacity-45"
             >

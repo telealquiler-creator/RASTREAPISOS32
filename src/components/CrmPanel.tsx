@@ -46,7 +46,9 @@ import { VerifiedPacksManager } from './VerifiedPacksManager';
 import { CrmLeadsTab } from './CrmLeadsTab';
 import { SectionHelpButton } from './SectionHelpButton';
 import { AdminAiSettingsPanel } from './AdminAiSettingsPanel';
+import { AdminAlertsSettingsPanel } from './AdminAlertsSettingsPanel';
 import { type AiSettings } from '../lib/aiSettings';
+import { type AlertSettings } from '../lib/alerts';
 import {
   computeVerifierStats,
   formatDurationMs,
@@ -112,7 +114,7 @@ interface CrmPanelProps {
   onUpdateUser: (
     userId: string,
     patch: Partial<
-      Pick<CrmUserRecord, 'role' | 'plan' | 'status' | 'parentId' | 'distributorId'>
+      Pick<CrmUserRecord, 'role' | 'plan' | 'status' | 'parentId' | 'distributorId' | 'alertsAllowed'>
     >
   ) => void;
   onDeleteUser: (userId: string) => void;
@@ -126,6 +128,10 @@ interface CrmPanelProps {
   onToggleCreditsEnabled?: (enabled: boolean) => void;
   aiSettings?: AiSettings;
   onUpdateAiSettings?: (next: AiSettings) => void;
+  alertSettings?: AlertSettings;
+  onUpdateAlertSettings?: (next: AlertSettings) => void;
+  totalAlertsCount?: number;
+  activeAlertsCount?: number;
   onOpenHelp?: () => void;
 }
 
@@ -163,6 +169,10 @@ export function CrmPanel({
   onToggleCreditsEnabled,
   aiSettings,
   onUpdateAiSettings,
+  alertSettings,
+  onUpdateAlertSettings,
+  totalAlertsCount = 0,
+  activeAlertsCount = 0,
   onOpenHelp,
 }: CrmPanelProps) {
   const isRealAdmin = currentUserRole === 'central';
@@ -735,6 +745,17 @@ export function CrmPanel({
           aiSettings={aiSettings}
           adminEmail={currentUserEmail}
           onUpdateAiSettings={onUpdateAiSettings}
+        />
+      )}
+
+      {/* ── Control de Alertas por correo (solo Admin: SÍ/NO y cálculo de coste) ── */}
+      {canManageAll && alertSettings && onUpdateAlertSettings && (
+        <AdminAlertsSettingsPanel
+          alertSettings={alertSettings}
+          adminEmail={currentUserEmail}
+          totalAlertsCount={totalAlertsCount}
+          activeAlertsCount={activeAlertsCount}
+          onUpdateAlertSettings={onUpdateAlertSettings}
         />
       )}
 

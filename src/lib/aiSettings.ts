@@ -42,10 +42,10 @@ export interface AiSettings {
 }
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
-  masterEnabled: false,
+  masterEnabled: true,
   features: {
     screenshotExtraction: false,
-    lupaAssistant: false,
+    lupaAssistant: true,
     legalAi: false,
   },
   updatedAt: null,
@@ -57,7 +57,7 @@ const AI_SETTINGS_STORAGE_KEY = 'rastreapisos_ai_settings_v1';
 export function sanitizeAiSettings(raw: unknown): AiSettings {
   if (!raw || typeof raw !== 'object') {
     return {
-      masterEnabled: false,
+      masterEnabled: DEFAULT_AI_SETTINGS.masterEnabled,
       features: { ...DEFAULT_AI_SETTINGS.features },
       updatedAt: null,
       updatedBy: null,

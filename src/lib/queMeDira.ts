@@ -3807,6 +3807,7 @@ export const QMD_PROMO_COOLDOWN_MS = 12 * 60 * 60 * 1000; // 12 horas entre vent
 export interface QueMeDiraPromoPrefs {
   neverShowAgain: boolean;
   lastShownAt: number | null;
+  neverShowPreContact?: boolean;
 }
 
 export function getQueMeDiraPromoStorageKey(userId: string): string {
@@ -3815,11 +3816,13 @@ export function getQueMeDiraPromoStorageKey(userId: string): string {
 
 export function loadQueMeDiraPromoPrefs(userId: string): QueMeDiraPromoPrefs {
   if (typeof window === 'undefined') {
-    return { neverShowAgain: false, lastShownAt: null };
+    return { neverShowAgain: false, lastShownAt: null, neverShowPreContact: false };
   }
   try {
     const raw = window.localStorage.getItem(getQueMeDiraPromoStorageKey(userId));
-    if (!raw) return { neverShowAgain: false, lastShownAt: null };
+    if (!raw) {
+      return { neverShowAgain: false, lastShownAt: null, neverShowPreContact: false };
+    }
     const parsed = JSON.parse(raw) as Partial<QueMeDiraPromoPrefs>;
     return {
       neverShowAgain: Boolean(parsed.neverShowAgain),
@@ -3827,9 +3830,10 @@ export function loadQueMeDiraPromoPrefs(userId: string): QueMeDiraPromoPrefs {
         typeof parsed.lastShownAt === 'number' && Number.isFinite(parsed.lastShownAt)
           ? parsed.lastShownAt
           : null,
+      neverShowPreContact: Boolean(parsed.neverShowPreContact),
     };
   } catch {
-    return { neverShowAgain: false, lastShownAt: null };
+    return { neverShowAgain: false, lastShownAt: null, neverShowPreContact: false };
   }
 }
 
@@ -3863,5 +3867,16 @@ export function shouldAutoShowQueMeDiraPromo(params: {
   if (params.prefs.lastShownAt !== null && now - params.prefs.lastShownAt < cooldown) {
     return false;
   }
+  return true;
+}
+
+export function shouldPromptQueMeDiraBeforeContact(params: {
+  enabled: boolean | null;
+  neverShowPreContact?: boolean;
+  hasExistingBet: boolean;
+}): boolean {
+  if (params.enabled !== true) return false;
+  if (params.neverShowPreContact === true) return false;
+  if (params.hasExistingBet) return false;
   return true;
 }

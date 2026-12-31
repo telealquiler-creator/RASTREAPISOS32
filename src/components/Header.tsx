@@ -30,6 +30,7 @@ interface HeaderProps {
     pendingInvoices?: number;
     totalInvoices?: number;
     savedFilters?: number;
+    alerts?: number;
   };
   onNavigate: (view: AppView) => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
@@ -60,6 +61,7 @@ interface HeaderProps {
     email: string;
     roleLabel: string;
     planLabel: string;
+    badgeLabel?: string;
     isPremium: boolean;
   } | null;
   adminRoleSwitch?: {
@@ -104,6 +106,7 @@ const VIEW_TITLES: Record<AppView, string> = {
   'mis-propiedades': 'CRM Propietario · Publicar piso',
   'inmobiliarias-encubiertas': 'Son inmobiliaria/s encubiertas · Lista negra',
   'filtros-preferidos': 'Mis filtros preferidos · Búsquedas guardadas',
+  'mis-alertas': 'Mis alertas · Avisos de nuevos anuncios',
   'que-me-dira': 'Juego ¿QUÉ ME DIRÁ? · Apuesta con RAS',
 };
 
@@ -382,13 +385,21 @@ export function Header({
       count: counts.savedFilters ?? 0,
       showZeroCount: true,
     },
+    ...(!isPartnerRestrictedRole
+      ? [
+          {
+            label: 'Mis alertas',
+            view: 'mis-alertas' as AppView,
+            count: counts.alerts ?? 0,
+            showZeroCount: true,
+          },
+        ]
+      : []),
     ...(!isPartnerRestrictedRole || isCaptadorRole
       ? [
           {
-            label: 'Juego ¿QUÉ ME DIRÁ? (RAS)',
+            label: 'Juego ¿QUÉ ME DIRÁ?',
             view: 'que-me-dira' as AppView,
-            count: typeof rasAvailable === 'number' ? rasAvailable : undefined,
-            showZeroCount: typeof rasAvailable === 'number',
           },
         ]
       : []),
@@ -410,13 +421,21 @@ export function Header({
       ? [{ label: 'Verificador', view: 'verificador' as AppView }]
       : []),
     ...(canAccessCrm
-      ? [{ label: crmLabel, view: 'crm' as AppView }]
+      ? [
+          {
+            label: crmLabel,
+            view: (isVerifierRole ? 'verificador' : 'crm') as AppView,
+          },
+        ]
       : []),
     ...(isOwnerRole
       ? [{ label: 'CRM Propietario · Publicar piso', view: 'mis-propiedades' as AppView }]
       : []),
     ...(isAdmin && isCentralRole
-      ? [{ label: 'Prueba gratis (Admin)', view: 'prueba-gratis' as AppView }]
+      ? [
+          { label: 'Cargar propiedad (Admin)', view: 'mis-propiedades' as AppView },
+          { label: 'Prueba gratis (Admin)', view: 'prueba-gratis' as AppView },
+        ]
       : []),
     { label: 'Contactar', view: 'contactar' },
     { label: 'FAQS de aplicacion', view: 'faq-app', count: APP_FAQ_ITEMS.length },
@@ -697,23 +716,43 @@ export function Header({
                   >
                     <span className="sm:hidden">Cuenta</span>
                     <span className="hidden sm:inline">Mi cuenta</span>
-                    {userInfo && (
-                      <span
-                        data-testid="header-account-role-badge"
-                        className={`inline-flex items-center whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[10px] font-extrabold leading-none sm:text-[11px] ${getRoleBadgeClasses(
-                          userInfo.roleLabel,
-                          userInfo.isPremium
-                        )}`}
-                      >
-                        {userInfo.roleLabel}
-                        {userInfo.planLabel && (
-                          <span className="hidden sm:inline">
-                            {' '}
-                            · {userInfo.isPremium ? 'Premium' : 'Freemium'}
-                          </span>
-                        )}
-                      </span>
-                    )}
+                    {userInfo && (() => {
+                      const activeSwitchOption = adminRoleSwitch
+                        ? ROLE_SWITCH_OPTIONS.find(
+                            (opt) => opt.value === adminRoleSwitch.value
+                          ) ?? null
+                        : null;
+                      const badgeRoleKey =
+                        activeSwitchOption?.roleLabel ?? userInfo.roleLabel;
+                      const badgeIsPremium =
+                        activeSwitchOption?.isPremium ?? userInfo.isPremium;
+                      const badgeText =
+                        activeSwitchOption?.label ??
+                        userInfo.badgeLabel ??
+                        (userInfo.planLabel
+                          ? `${userInfo.roleLabel} · ${
+                              userInfo.isPremium ? 'Premium' : 'Freemium'
+                            }`
+                          : userInfo.roleLabel);
+                      return (
+                        <span
+                          data-testid="header-account-role-badge"
+                          className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[10px] font-extrabold leading-none sm:text-[11px] ${getRoleBadgeClasses(
+                            badgeRoleKey,
+                            badgeIsPremium
+                          )}`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full sm:h-2 sm:w-2 ${getRoleDotClass(
+                              badgeRoleKey,
+                              badgeIsPremium
+                            )}`}
+                          />
+                          <span>{badgeText}</span>
+                        </span>
+                      );
+                    })()}
                     <span
                       aria-hidden="true"
                       className={`inline-block text-[10px] text-[#ff4d36] transition-transform duration-150 ${
@@ -734,27 +773,49 @@ export function Header({
                           : 'max-w-[780px] lg:w-[760px]'
                       }`}
                     >
-                      {userInfo && (
-                        <div className="border-b border-[#eef2f6] bg-[#f8fafc] px-3 py-1.5 text-[10.5px] text-[#4f6278] sm:px-4 sm:py-2 sm:text-[11px]">
-                          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
-                            <p className="min-w-0 truncate text-[#06143d]">
-                              <span className="font-bold">USUARIO:</span>{' '}
-                              {userInfo.displayName}
-                            </p>
-                            <span
-                              className={`shrink-0 font-extrabold ${getRoleTextClass(
-                                userInfo.roleLabel,
-                                userInfo.isPremium
-                              )}`}
-                            >
-                              {userInfo.planLabel
-                                ? `${userInfo.roleLabel} · ${userInfo.planLabel}`
-                                : userInfo.roleLabel}
-                            </span>
+                      {userInfo && (() => {
+                        const activeSwitchOption = adminRoleSwitch
+                          ? ROLE_SWITCH_OPTIONS.find(
+                              (opt) => opt.value === adminRoleSwitch.value
+                            ) ?? null
+                          : null;
+                        const headerRoleKey =
+                          activeSwitchOption?.roleLabel ?? userInfo.roleLabel;
+                        const headerIsPremium =
+                          activeSwitchOption?.isPremium ?? userInfo.isPremium;
+                        const headerRoleText =
+                          activeSwitchOption?.label ??
+                          userInfo.badgeLabel ??
+                          (userInfo.planLabel
+                            ? `${userInfo.roleLabel} · ${userInfo.planLabel}`
+                            : userInfo.roleLabel);
+                        return (
+                          <div className="border-b border-[#eef2f6] bg-[#f8fafc] px-3 py-1.5 text-[10.5px] text-[#4f6278] sm:px-4 sm:py-2 sm:text-[11px]">
+                            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
+                              <p className="min-w-0 truncate text-[#06143d]">
+                                <span className="font-bold">USUARIO:</span>{' '}
+                                {userInfo.displayName}
+                              </p>
+                              <span
+                                className={`inline-flex shrink-0 items-center gap-1 font-extrabold ${getRoleTextClass(
+                                  headerRoleKey,
+                                  headerIsPremium
+                                )}`}
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${getRoleDotClass(
+                                    headerRoleKey,
+                                    headerIsPremium
+                                  )}`}
+                                />
+                                <span>{headerRoleText}</span>
+                              </span>
+                            </div>
+                            <p className="truncate">{userInfo.email}</p>
                           </div>
-                          <p className="truncate">{userInfo.email}</p>
-                        </div>
-                      )}
+                        );
+                      })()}
 
                       <div
                         className={`p-2 sm:p-2.5 ${

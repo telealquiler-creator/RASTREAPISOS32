@@ -55,7 +55,7 @@ interface CrmUserDrawerProps {
   onUpdateUser: (
     userId: string,
     patch: Partial<
-      Pick<CrmUserRecord, 'role' | 'plan' | 'status' | 'parentId' | 'distributorId'>
+      Pick<CrmUserRecord, 'role' | 'plan' | 'status' | 'parentId' | 'distributorId' | 'alertsAllowed'>
     >
   ) => void;
   onAddNote: (userId: string, text: string, followUpDate?: string) => void;
@@ -413,6 +413,25 @@ export function CrmUserDrawer({
                   </select>
                 </label>
               </div>
+              <label className="mt-2 flex cursor-pointer items-start gap-2.5 rounded-lg border border-[#dce3ec] bg-[#f8fafc] px-3 py-2.5 hover:bg-[#f1f5f9]">
+                <input
+                  type="checkbox"
+                  data-testid="crm-user-alerts-allowed-checkbox"
+                  checked={user.alertsAllowed !== false}
+                  onChange={(e) =>
+                    onUpdateUser(user.uid, { alertsAllowed: e.target.checked })
+                  }
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#cbd5e1] text-[#0b7a4b] accent-[#0b7a4b]"
+                />
+                <span className="min-w-0">
+                  <span className="block text-xs font-extrabold text-[#06143d]">
+                    Permitir alertas por correo a este usuario
+                  </span>
+                  <span className="block text-[11px] leading-snug text-[#64748b]">
+                    Servicio incluido en el plan Premium (activado por defecto si las alertas globales están encendidas).
+                  </span>
+                </span>
+              </label>
             </section>
           )}
 

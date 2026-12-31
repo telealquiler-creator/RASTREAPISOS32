@@ -118,6 +118,7 @@ const BENEFITS = [
   'Acceso directo al anuncio original y fotos reales',
   'Teléfono completo del propietario sin ocultaciones',
   'Contacto y chat directo por WhatsApp',
+  'Alertas por correo cuando entren anuncios con tus filtros',
 ];
 
 export function UpgradeModal({

@@ -219,6 +219,7 @@ export const STORE_PRODUCTS: Record<StoreProductId, StoreProduct> = {
       'Contactos ilimitados durante 30 días naturales',
       'Pago único, sin renovación automática',
       'Acceso completo a fotos y descripciones reales',
+      'Alertas por correo según tus filtros preferidos',
       'Soporte prioritario en tu cuenta',
     ],
   },

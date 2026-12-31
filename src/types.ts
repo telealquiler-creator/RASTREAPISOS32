@@ -38,6 +38,7 @@ export type AppView =
   | 'mis-propiedades'
   | 'inmobiliarias-encubiertas'
   | 'filtros-preferidos'
+  | 'mis-alertas'
   | 'que-me-dira';
 
 export interface PropertyListing {
@@ -426,6 +427,7 @@ export interface CrmUserRecord {
   crmNotes: CrmNote[];
   visitAppointments?: CrmVisitAppointment[];
   isPendingInvite?: boolean;
+  alertsAllowed?: boolean;
   source: 'cloud' | 'local' | 'directory';
 }
 

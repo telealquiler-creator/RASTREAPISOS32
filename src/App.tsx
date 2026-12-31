@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { LayoutList, Link2, List, Map as MapIcon, RefreshCw, SlidersHorizontal, X } from 'lucide-react';
+import { Bell, LayoutList, Link2, List, Map as MapIcon, RefreshCw, SlidersHorizontal, X } from 'lucide-react';
 import {
   APP_VERSION,
   AppView,
@@ -50,6 +50,7 @@ import {
   getPremiumDaysRemaining,
   getPremiumRemainingMs,
   markInvoicePaid,
+  normalizeInvoicesForPlan,
 } from './lib/billing';
 import {
   clearAccessToken,
@@ -203,6 +204,7 @@ import {
   saveQueMeDiraPromoPrefs,
   saveUserQueMeDiraState,
   shouldAutoShowQueMeDiraPromo,
+  shouldPromptQueMeDiraBeforeContact,
 } from './lib/queMeDira';
 import { SavedFiltersView } from './components/SavedFiltersView';
 import { QueMeDiraView } from './components/QueMeDiraView';
@@ -212,6 +214,7 @@ import {
   type ResolveBetExtras,
 } from './components/QueMeDiraListingWidget';
 import { QueMeDiraIntroModal } from './components/QueMeDiraIntroModal';
+import { QueMeDiraPreContactModal } from './components/QueMeDiraPreContactModal';
 import {
   type AiSettings,
   fetchAiSettingsFromServer,
@@ -219,6 +222,22 @@ import {
   loadAiSettingsLocal,
   saveAiSettingsToServer,
 } from './lib/aiSettings';
+import {
+  type AlertSettings,
+  type PropertyAlert,
+  canUserReceiveAlerts,
+  countMatchingListingsForAlert,
+  createPropertyAlert,
+  hasSeenPremiumFiltersOnboarding,
+  loadAlertSettingsLocal,
+  loadUserAlerts,
+  markPremiumFiltersOnboardingSeen,
+  saveAlertSettingsLocal,
+  saveUserAlerts,
+  summarizeAlertFilters,
+} from './lib/alerts';
+import { AlertsView } from './components/AlertsView';
+import { PremiumFiltersOnboardingModal } from './components/PremiumFiltersOnboardingModal';
 import { ListingPhotosUploadModal } from './components/ListingPhotosUploadModal';
 import { BillingCheckoutDetails, InvoiceModal } from './components/InvoiceModal';
 import { UpgradeModal, UpgradeModalReason } from './components/UpgradeModal';
@@ -608,6 +627,10 @@ export default function App() {
     open: boolean;
     mode: 'rules' | 'promo';
   }>({ open: false, mode: 'rules' });
+  const [qmdPreContactRequest, setQmdPreContactRequest] = useState<{
+    listing: PropertyListing;
+    action: 'contact' | 'whatsapp';
+  } | null>(null);
   const qmdPromoShownThisSessionRef = useRef(false);
   useEffect(() => {
     const key = user?.uid || 'guest';
@@ -803,6 +826,24 @@ export default function App() {
   const lupaAiEnabled = isAiFeatureActive(aiSettings, 'lupaAssistant');
   const screenshotAiEnabled = isAiFeatureActive(aiSettings, 'screenshotExtraction');
   const legalAiEnabled = isAiFeatureActive(aiSettings, 'legalAi');
+
+  const [alertSettings, setAlertSettings] = useState<AlertSettings>(() =>
+    loadAlertSettingsLocal()
+  );
+  const [userAlerts, setUserAlerts] = useState<PropertyAlert[]>(() =>
+    loadUserAlerts('guest')
+  );
+  const [premiumOnboardingOpen, setPremiumOnboardingOpen] = useState(false);
+
+  const handleUpdateAlertSettings = useCallback((next: AlertSettings) => {
+    const saved = saveAlertSettingsLocal(next);
+    setAlertSettings(saved);
+    showToast({
+      message: saved.enabled
+        ? 'Alertas por correo activadas globalmente para usuarios Premium.'
+        : 'Alertas por correo desactivadas globalmente.',
+    });
+  }, []);
 
   // Strict admin check based on signed-in account email (cannot be spoofed from profile dropdown)
   const isAdmin = ADMIN_EMAILS.has((user?.email || '').trim().toLowerCase());
@@ -1881,7 +1922,7 @@ export default function App() {
   const handleUpdateCrmUser = (
     targetUserId: string,
     patch: Partial<
-      Pick<CrmUserRecord, 'role' | 'plan' | 'status' | 'parentId' | 'distributorId'>
+      Pick<CrmUserRecord, 'role' | 'plan' | 'status' | 'parentId' | 'distributorId' | 'alertsAllowed'>
     >
   ) => {
     const target = crmDirectory.find((r) => r.uid === targetUserId);
@@ -3958,6 +3999,16 @@ export default function App() {
       setUpgradeModalOpen(true);
       return;
     }
+    if (
+      shouldPromptQueMeDiraBeforeContact({
+        enabled: qmdUserState.enabled,
+        neverShowPreContact: qmdPromoPrefs.neverShowPreContact,
+        hasExistingBet: Boolean(qmdUserState.betsByListingId[listing.id]),
+      })
+    ) {
+      setQmdPreContactRequest({ listing, action: 'contact' });
+      return;
+    }
     setContactListing(listing);
   };
 
@@ -3967,6 +4018,16 @@ export default function App() {
       setUpgradeTargetListing(listing);
       setUpgradeReason('whatsapp');
       setUpgradeModalOpen(true);
+      return;
+    }
+    if (
+      shouldPromptQueMeDiraBeforeContact({
+        enabled: qmdUserState.enabled,
+        neverShowPreContact: qmdPromoPrefs.neverShowPreContact,
+        hasExistingBet: Boolean(qmdUserState.betsByListingId[listing.id]),
+      })
+    ) {
+      setQmdPreContactRequest({ listing, action: 'whatsapp' });
       return;
     }
     setWhatsappListing(listing);
@@ -4857,6 +4918,160 @@ export default function App() {
     showToast({ message: `Filtro «${preset.name}» aplicado.` });
   };
 
+  const alertsUserKey = user?.uid || 'guest';
+  useEffect(() => {
+    setUserAlerts(loadUserAlerts(alertsUserKey));
+  }, [alertsUserKey]);
+
+  const currentUserCrmEntry = useMemo(
+    () => (user?.uid ? crmDirectory.find((r) => r.uid === user.uid) : undefined),
+    [crmDirectory, user?.uid]
+  );
+  const isCurrentUserPremiumForAlerts = Boolean(
+    accountData &&
+      !isFreemiumRestricted &&
+      accountData.profile.plan === 'premium'
+  );
+  const userAlertsAllowed = currentUserCrmEntry?.alertsAllowed !== false;
+  const canUseAlerts = canUserReceiveAlerts({
+    isPremium: isCurrentUserPremiumForAlerts,
+    globalEnabled: alertSettings.enabled,
+    userAllowed: userAlertsAllowed,
+  });
+
+  // Auto-open filter-only onboarding once for signed-in non-admin Premium users
+  useEffect(() => {
+    if (!user?.uid || !accountData) return;
+    if (isAdmin && !isClientPreview) return;
+    if (!isCurrentUserPremiumForAlerts) return;
+    if (accountData.profile.role !== 'cliente' && !(isClientPreview && accountData.profile.role === 'central')) {
+      return;
+    }
+    if (hasSeenPremiumFiltersOnboarding(user.uid)) return;
+    setPremiumOnboardingOpen(true);
+  }, [user?.uid, accountData, isAdmin, isClientPreview, isCurrentUserPremiumForAlerts]);
+
+  const handleCreateAlert = (params: {
+    name?: string;
+    email?: string;
+    filters: FilterState;
+    selectedOperations: string[];
+    selectedPropertyTypes: string[];
+  }) => {
+    if (!canUseAlerts) {
+      if (!alertSettings.enabled) {
+        showToast({ message: 'Las alertas están desactivadas temporalmente por el administrador.' });
+      } else if (!isCurrentUserPremiumForAlerts) {
+        setUpgradeReason('contact');
+        setUpgradeModalOpen(true);
+      } else {
+        showToast({ message: 'El envío de alertas está desactivado para tu cuenta.' });
+      }
+      return;
+    }
+    const targetEmail = (params.email || user?.email || '').trim();
+    const matchCount = countMatchingListingsForAlert(catalogListings, {
+      filters: params.filters,
+      selectedOperations: params.selectedOperations,
+      selectedPropertyTypes: params.selectedPropertyTypes,
+    });
+    const newAlert = createPropertyAlert({
+      name: params.name,
+      email: targetEmail,
+      filters: params.filters,
+      selectedOperations: params.selectedOperations,
+      selectedPropertyTypes: params.selectedPropertyTypes,
+      lastMatchCount: matchCount,
+    });
+    const next = saveUserAlerts(alertsUserKey, [newAlert, ...userAlerts]);
+    setUserAlerts(next);
+    showToast({
+      message: `Alerta «${newAlert.name}» guardada en Mis alertas.`,
+      actionLabel: 'Ver alertas',
+      actionView: 'mis-alertas',
+    });
+  };
+
+  const handleToggleAlertActive = (alertId: string) => {
+    const next = saveUserAlerts(
+      alertsUserKey,
+      userAlerts.map((a) =>
+        a.id === alertId
+          ? { ...a, active: !a.active, updatedAt: new Date().toISOString() }
+          : a
+      )
+    );
+    setUserAlerts(next);
+  };
+
+  const handleDeleteAlert = (alertId: string) => {
+    const next = saveUserAlerts(
+      alertsUserKey,
+      userAlerts.filter((a) => a.id !== alertId)
+    );
+    setUserAlerts(next);
+    showToast({ message: 'Alerta eliminada.' });
+  };
+
+  const handleApplyAlertFilters = (alert: PropertyAlert) => {
+    setDraftFilters(alert.filters);
+    setAppliedFilters(alert.filters);
+    setDraftOperations(alert.selectedOperations);
+    setAppliedOperations(alert.selectedOperations);
+    setDraftPropertyTypes(alert.selectedPropertyTypes);
+    setAppliedPropertyTypes(alert.selectedPropertyTypes);
+    setCurrentView('buscar');
+    setMobileFiltersOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    showToast({ message: `Filtros de la alerta «${alert.name}» aplicados.` });
+  };
+
+  const handlePremiumOnboardingSave = (payload: {
+    filters: FilterState;
+    selectedOperations: string[];
+    selectedPropertyTypes: string[];
+    createAlert: boolean;
+    alertEmail: string;
+  }) => {
+    if (user?.uid) markPremiumFiltersOnboardingSeen(user.uid);
+    setDraftFilters(payload.filters);
+    setAppliedFilters(payload.filters);
+    setDraftOperations(payload.selectedOperations);
+    setAppliedOperations(payload.selectedOperations);
+    setDraftPropertyTypes(payload.selectedPropertyTypes);
+    setAppliedPropertyTypes(payload.selectedPropertyTypes);
+    setPremiumOnboardingOpen(false);
+    setCurrentView('buscar');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (payload.createAlert) {
+      handleCreateAlert({
+        email: payload.alertEmail,
+        filters: payload.filters,
+        selectedOperations: payload.selectedOperations,
+        selectedPropertyTypes: payload.selectedPropertyTypes,
+      });
+    } else {
+      const count = countMatchingListingsForAlert(catalogListings, {
+        filters: payload.filters,
+        selectedOperations: payload.selectedOperations,
+        selectedPropertyTypes: payload.selectedPropertyTypes,
+      });
+      showToast({
+        message:
+          count === 0
+            ? 'Filtros guardados. No hay resultados ahora: puedes crear una alerta por correo.'
+            : `Filtros guardados (${count} anuncios coinciden).`,
+        actionLabel: count === 0 && canUseAlerts ? 'Crear alerta' : undefined,
+        actionView: count === 0 && canUseAlerts ? 'mis-alertas' : undefined,
+      });
+    }
+  };
+
+  const handlePremiumOnboardingSkip = () => {
+    if (user?.uid) markPremiumFiltersOnboardingSeen(user.uid);
+    setPremiumOnboardingOpen(false);
+  };
+
   const handleRenameSavedFilter = (id: string, nextName: string) => {
     updateAccountData((prev) => ({
       ...prev,
@@ -4979,6 +5194,9 @@ export default function App() {
   const handleConfirmQmdActivate = () => {
     setQmdIntroModal((prev) => ({ ...prev, open: false }));
     persistQmdUserState({ ...qmdUserState, enabled: true });
+    if (qmdPromoPrefs.neverShowPreContact) {
+      persistQmdPromoPrefs({ ...qmdPromoPrefs, neverShowPreContact: false });
+    }
     showToast({
       message: 'Juego ¿QUÉ ME DIRÁ? activado en todos los anuncios.',
     });
@@ -4987,6 +5205,7 @@ export default function App() {
   const handleNeverShowQmdPromo = () => {
     setQmdIntroModal((prev) => ({ ...prev, open: false }));
     persistQmdPromoPrefs({
+      ...qmdPromoPrefs,
       neverShowAgain: true,
       lastShownAt: Date.now(),
     });
@@ -4995,12 +5214,44 @@ export default function App() {
     });
   };
 
+  const proceedAfterQmdPreContact = (req: {
+    listing: PropertyListing;
+    action: 'contact' | 'whatsapp';
+  }) => {
+    setQmdPreContactRequest(null);
+    if (req.action === 'whatsapp') {
+      setWhatsappListing(req.listing);
+    } else {
+      setContactListing(req.listing);
+    }
+  };
+
+  const handleNeverShowQmdPreContact = () => {
+    const req = qmdPreContactRequest;
+    persistQmdPromoPrefs({
+      ...qmdPromoPrefs,
+      neverShowPreContact: true,
+    });
+    showToast({
+      message:
+        'No volveremos a mostrar las preguntas antes de contactar. Puedes reactivarlo en Mi cuenta → Juego ¿QUÉ ME DIRÁ?.',
+    });
+    if (req) {
+      proceedAfterQmdPreContact(req);
+    } else {
+      setQmdPreContactRequest(null);
+    }
+  };
+
   const handleSetQmdEnabled = (enabled: boolean) => {
     if (enabled && qmdUserState.enabled !== true) {
       setQmdIntroModal({ open: true, mode: 'rules' });
       return;
     }
     persistQmdUserState({ ...qmdUserState, enabled });
+    if (enabled && qmdPromoPrefs.neverShowPreContact) {
+      persistQmdPromoPrefs({ ...qmdPromoPrefs, neverShowPreContact: false });
+    }
     showToast({
       message: enabled
         ? 'Juego ¿QUÉ ME DIRÁ? activado en todos los anuncios.'
@@ -5025,7 +5276,9 @@ export default function App() {
     Boolean(activeRentalGuideId) ||
     tourOpen ||
     proofModalState.open ||
-    qmdIntroModal.open;
+    qmdIntroModal.open ||
+    Boolean(qmdPreContactRequest) ||
+    premiumOnboardingOpen;
 
   useEffect(() => {
     if (currentView !== 'buscar' || roomListingsCount <= 0 || hasBlockingOverlayForQmdPromo) {
@@ -5584,10 +5837,22 @@ export default function App() {
     });
   };
 
-  const pendingInvoicesCount = accountData
-    ? accountData.invoices.filter((inv) => inv.status === 'Pendiente').length
-    : 0;
-  const totalInvoicesCount = accountData ? accountData.invoices.length : 0;
+  const displayInvoices = useMemo(() => {
+    if (!accountData) return [];
+    const effectivePlanForBilling =
+      previewAsFreemium ? 'freemium' : accountData.profile.plan;
+    const isAdminForBilling = effectiveIsAdmin && !previewAsFreemium;
+    return normalizeInvoicesForPlan(
+      accountData.invoices,
+      effectivePlanForBilling,
+      isAdminForBilling
+    );
+  }, [accountData, effectiveIsAdmin, previewAsFreemium]);
+
+  const pendingInvoicesCount = displayInvoices.filter(
+    (inv) => inv.status === 'Pendiente'
+  ).length;
+  const totalInvoicesCount = displayInvoices.length;
 
   const activePromoInvoice =
     promoInvoiceId && accountData
@@ -5662,6 +5927,7 @@ export default function App() {
           pendingInvoices: pendingInvoicesCount,
           totalInvoices: totalInvoicesCount,
           savedFilters: savedFilters.length,
+          alerts: userAlerts.filter((a) => a.active).length,
         }}
         onNavigate={(view) => {
           setCurrentView(view);
@@ -5735,14 +6001,21 @@ export default function App() {
                     ? USER_ROLE_LABELS.cliente
                     : USER_ROLE_LABELS[accountData.profile.role],
                 planLabel:
-                  accountData.profile.role === 'verificador' ||
-                  accountData.profile.role === 'captador' ||
-                  accountData.profile.role === 'afiliado' ||
-                  accountData.profile.role === 'propietario'
+                  accountData.profile.role === 'central' && !isClientPreview
+                    ? ''
+                    : accountData.profile.role === 'distribuidor' ||
+                      accountData.profile.role === 'verificador' ||
+                      accountData.profile.role === 'captador' ||
+                      accountData.profile.role === 'afiliado' ||
+                      accountData.profile.role === 'propietario'
                     ? ''
                     : isFreemiumRestricted
                     ? USER_PLAN_LABELS.freemium
                     : USER_PLAN_LABELS[accountData.profile.plan],
+                badgeLabel:
+                  accountData.profile.role === 'central' && !isClientPreview
+                    ? 'Central (Admin)'
+                    : undefined,
                 isPremium: !isFreemiumRestricted && accountData.profile.plan === 'premium',
               }
             : null
@@ -5770,13 +6043,14 @@ export default function App() {
                     },
                   }));
                   if (nextRole === 'verificador') {
-                    setCurrentView('verificador');
+                    setCurrentView('buscar');
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   } else if (nextRole === 'propietario') {
                     setCurrentView('mis-propiedades');
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   } else if (
                     currentView === 'mis-propiedades' ||
+                    (currentView === 'verificador' && nextRole !== 'central') ||
                     (currentView === 'prueba-gratis' && nextRole !== 'central')
                   ) {
                     setCurrentView('buscar');
@@ -5784,9 +6058,13 @@ export default function App() {
                   }
                   showToast({
                     message:
-                      nextRole === 'verificador' ||
-                      nextRole === 'afiliado' ||
-                      nextRole === 'propietario'
+                      nextRole === 'central'
+                        ? 'Vista cambiada a Central (Admin).'
+                        : nextRole === 'distribuidor' ||
+                          nextRole === 'verificador' ||
+                          nextRole === 'captador' ||
+                          nextRole === 'afiliado' ||
+                          nextRole === 'propietario'
                         ? `Vista cambiada a ${USER_ROLE_LABELS[nextRole]}.`
                         : `Vista cambiada a ${USER_ROLE_LABELS[nextRole]} · ${USER_PLAN_LABELS[nextPlan]}.`,
                   });
@@ -5948,6 +6226,10 @@ export default function App() {
             }}
             aiSettings={aiSettings}
             onUpdateAiSettings={handleUpdateAiSettings}
+            alertSettings={alertSettings}
+            onUpdateAlertSettings={handleUpdateAlertSettings}
+            totalAlertsCount={userAlerts.length}
+            activeAlertsCount={userAlerts.filter((a) => a.active).length}
             onOpenHelp={() => openTourFor('crm', false)}
           />
         ) : currentView === 'tienda' ? (
@@ -6142,7 +6424,7 @@ export default function App() {
             verifiedCount={Object.keys(listingVerifications).length}
           />
         ) : currentView === 'mis-propiedades' ? (
-          isOwnerRole ? (
+          isOwnerRole || (isAdmin && accountData?.profile.role === 'central') ? (
             <OwnerPropertiesView
               currentUserUid={user?.uid || 'guest-owner'}
               currentUserName={
@@ -6150,10 +6432,12 @@ export default function App() {
               }
               currentUserEmail={user?.email || ''}
               isAdmin={effectiveIsAdmin}
+              isAdminUploadMode={Boolean(isAdmin && accountData?.profile.role === 'central')}
               ownerProperties={ownerProperties}
               catalogCount={catalogListings.length}
               unifiedActiveCount={unifiedCatalogListings.length}
               onSaveOwnerProperty={handleSaveOwnerProperty}
+              onSavePropertyPhotos={handleAddUploadedListingPhotos}
               onChangeOwnerPropertyStatus={handleChangeOwnerPropertyStatus}
               onDeleteOwnerProperty={handleDeleteOwnerProperty}
               onBackToSearch={() => {
@@ -6253,6 +6537,42 @@ export default function App() {
               onOpenHelp={() => openTourFor('filtros-preferidos', false)}
             />
           </div>
+        ) : currentView === 'mis-alertas' ? (
+          <AlertsView
+            alerts={userAlerts}
+            listings={catalogListings}
+            userEmail={user?.email || accountData?.profile.email || ''}
+            isPremium={isCurrentUserPremiumForAlerts}
+            globalAlertsEnabled={alertSettings.enabled}
+            userAlertsAllowed={userAlertsAllowed}
+            currentFilterSummary={summarizeAlertFilters({
+              filters: appliedFilters,
+              selectedOperations: appliedOperations,
+              selectedPropertyTypes: appliedPropertyTypes,
+            })}
+            currentMatchCount={visibleListings.length}
+            onCreateAlertFromCurrentFilters={(customName, emailOverride) =>
+              handleCreateAlert({
+                name: customName,
+                email: emailOverride,
+                filters: appliedFilters,
+                selectedOperations: appliedOperations,
+                selectedPropertyTypes: appliedPropertyTypes,
+              })
+            }
+            onToggleAlertActive={handleToggleAlertActive}
+            onApplyAlertFilters={handleApplyAlertFilters}
+            onDeleteAlert={handleDeleteAlert}
+            onOpenOnboarding={() => setPremiumOnboardingOpen(true)}
+            onOpenUpgrade={() => {
+              setUpgradeReason('contact');
+              setUpgradeModalOpen(true);
+            }}
+            onBackToSearch={() => {
+              setCurrentView('buscar');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
         ) : currentView === 'que-me-dira' ? (
           <div className="mx-auto max-w-5xl">
             <QueMeDiraView
@@ -6798,13 +7118,32 @@ export default function App() {
                       ? 'Cuando entren anuncios con la fecha de hoy aparecerán aquí marcados como NUEVO. Puedes ampliar el rango de fechas o limpiar filtros.'
                       : 'Prueba a ampliar el rango de fechas, el precio o cambiar de zona. Recuerda que los anuncios descartados, no disponibles, alquilados o contactados se guardan en Mi cuenta.'}
                   </p>
-                  <button
-                    type="button"
-                    onClick={handleResetFilters}
-                    className="mt-5 h-10 rounded-lg bg-[#ff4d36] px-5 text-sm font-bold text-white hover:bg-[#e63e28]"
-                  >
-                    Limpiar filtros
-                  </button>
+                  <div className="mt-5 flex flex-wrap justify-center gap-2.5">
+                    {alertSettings.enabled && (
+                      <button
+                        type="button"
+                        data-testid="empty-results-create-alert-btn"
+                        onClick={() =>
+                          handleCreateAlert({
+                            filters: appliedFilters,
+                            selectedOperations: appliedOperations,
+                            selectedPropertyTypes: appliedPropertyTypes,
+                          })
+                        }
+                        className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#0f2342] px-5 text-sm font-extrabold text-white hover:bg-[#1a345d]"
+                      >
+                        <Bell className="h-4 w-4" aria-hidden="true" />
+                        <span>Crear alerta por correo con estos filtros</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleResetFilters}
+                      className="h-10 rounded-lg bg-[#ff4d36] px-5 text-sm font-bold text-white hover:bg-[#e63e28]"
+                    >
+                      Limpiar filtros
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className={catalogDisplayMode === 'list2' ? 'space-y-2' : 'space-y-3'}>
@@ -7014,7 +7353,11 @@ export default function App() {
             <AccountViews
               view={currentView}
               allListings={catalogListings}
-              accountData={accountData}
+              accountData={
+                currentView === 'facturas'
+                  ? { ...accountData, invoices: displayInvoices }
+                  : accountData
+              }
               driveToken={driveToken}
               onConnectDrive={handleConnectDrive}
               onDriveAuthExpired={handleDriveAuthExpired}
@@ -7743,7 +8086,9 @@ export default function App() {
           !visitModalState.open &&
           !activeRentalGuideId &&
           !mapModalListing &&
-          !qmdIntroModal.open
+          !qmdIntroModal.open &&
+          !qmdPreContactRequest &&
+          !premiumOnboardingOpen
         }
         hasToast={Boolean(toast)}
         pressureLevel={promoPressureLevel}
@@ -7757,7 +8102,7 @@ export default function App() {
         }}
       />
 
-      {/* Floating comic magnifying glass assistant (Lupita) — only visible when enabled by Admin */}
+      {/* Floating comic magnifying glass assistant (Lupita) — visible by default, toggleable by Admin */}
       {lupaAiEnabled && (
         <LupaAssistant
           context={{
@@ -7784,7 +8129,9 @@ export default function App() {
             visitModalState.open ||
             tourOpen ||
             proofModalState.open ||
-            qmdIntroModal.open
+            qmdIntroModal.open ||
+            Boolean(qmdPreContactRequest) ||
+            premiumOnboardingOpen
           }
           onExecuteAction={handleLupaExecuteAction}
         />
@@ -7804,6 +8151,54 @@ export default function App() {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
       />
+
+      {qmdPreContactRequest && (() => {
+        const targetListing = qmdPreContactRequest.listing;
+        const isCaptadorUser = accountData?.profile.role === 'captador';
+        const rawSubType = getListingSubTypeLabel(targetListing);
+        const op = getListingOperationLabel(targetListing);
+        const subType = isCaptadorUser ? 'Captación' : rawSubType;
+        const propCategory = isCaptadorUser
+          ? 'captador'
+          : resolveQueMeDiraPropertyCategory(rawSubType, op);
+        const listingQuestions = getQuestionsForPropertyCategory(
+          allQmdQuestions,
+          propCategory,
+          subType
+        );
+        return (
+          <QueMeDiraPreContactModal
+            open
+            action={qmdPreContactRequest.action}
+            listingId={targetListing.id}
+            listingRef={formatRastreaReference(targetListing)}
+            listingTitle={`${targetListing.neighborhood || targetListing.city} · ${targetListing.price.toLocaleString('es-ES')} €`}
+            listingCity={targetListing.city || targetListing.province || ''}
+            listingNeighborhood={targetListing.neighborhood || ''}
+            listingDaysAgo={targetListing.daysAgo}
+            listingPrice={targetListing.price}
+            listingPreviousPrice={targetListing.previousPrice}
+            propertyCategory={propCategory}
+            propertySubType={subType}
+            operation={op}
+            questions={listingQuestions}
+            userState={qmdUserState}
+            availableRas={rasSummary.availableRas}
+            existingBet={qmdUserState.betsByListingId[targetListing.id] || null}
+            onSetEnabled={handleSetQmdEnabled}
+            onPlaceBet={handlePlaceQmdBet}
+            onResolveBet={handleResolveQmdBet}
+            onOpenFullGame={() => {
+              setQmdPreContactRequest(null);
+              setCurrentView('que-me-dira');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onProceed={() => proceedAfterQmdPreContact(qmdPreContactRequest)}
+            onNeverShowAgain={handleNeverShowQmdPreContact}
+            onClose={() => setQmdPreContactRequest(null)}
+          />
+        );
+      })()}
 
       <ListingPhotosUploadModal
         open={Boolean(uploadPhotosListing)}
@@ -7866,6 +8261,20 @@ export default function App() {
         }
         onClose={() => setCommunityModalListing(null)}
         onSubmitReport={handleSubmitCommunityReport}
+      />
+
+      <PremiumFiltersOnboardingModal
+        open={premiumOnboardingOpen}
+        listings={catalogListings}
+        provinces={provinces}
+        cities={cities}
+        initialFilters={draftFilters}
+        initialOperations={draftOperations}
+        initialPropertyTypes={draftPropertyTypes}
+        userEmail={user?.email || accountData?.profile.email || ''}
+        alertsAvailable={canUseAlerts}
+        onSaveAndApply={handlePremiumOnboardingSave}
+        onSkip={handlePremiumOnboardingSkip}
       />
 
       <footer className="mx-auto mt-8 max-w-6xl border-t border-[#dce3ec] px-4 py-5 text-center text-[11px] leading-relaxed text-[#64748b]">

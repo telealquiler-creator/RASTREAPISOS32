@@ -190,69 +190,84 @@ const MONTH_NAMES_ES = [
   'diciembre',
 ];
 
-export function createSampleInvoices(
-  baseDate = new Date(),
-  includePending = true
-): BillingInvoice[] {
+export function createSingleSamplePaidInvoice(
+  baseDate = new Date()
+): BillingInvoice {
   const breakdown = computeTaxBreakdown(PREMIUM_MONTHLY_PRICE);
-  const methods: PaymentMethod[] = ['Tarjeta', 'Bizum', 'Transferencia', 'Tarjeta', 'Tarjeta'];
-  const paidInvoices: BillingInvoice[] = [];
+  const issueDate = new Date(
+    baseDate.getFullYear(),
+    baseDate.getMonth(),
+    1
+  );
+  const paidDate = new Date(
+    issueDate.getFullYear(),
+    issueDate.getMonth(),
+    Math.min(2, baseDate.getDate()),
+    10,
+    15,
+    0
+  );
+  const monthLabel = MONTH_NAMES_ES[issueDate.getMonth()];
+  const year = issueDate.getFullYear();
 
-  for (let monthsAgo = 1; monthsAgo <= 5; monthsAgo += 1) {
-    const issueDate = new Date(
-      baseDate.getFullYear(),
-      baseDate.getMonth() - monthsAgo,
-      1
-    );
-    const paidDate = new Date(
-      issueDate.getFullYear(),
-      issueDate.getMonth(),
-      2,
-      10,
-      15 + monthsAgo * 7,
-      0
-    );
-    const seq = 6 - monthsAgo;
-    const monthLabel = MONTH_NAMES_ES[issueDate.getMonth()];
-    const year = issueDate.getFullYear();
-
-    paidInvoices.push({
-      id: `sim-inv-${year}-${String(issueDate.getMonth() + 1).padStart(2, '0')}`,
-      number: `RP-${year}-${String(seq).padStart(4, '0')}`,
-      date: formatTodaySpanishDate(issueDate),
-      dueDate: formatDueDateSpanish(15, issueDate),
-      concept: `Acceso Plan Premium RastreaPisos (${monthLabel} ${year})`,
-      amount: PREMIUM_MONTHLY_PRICE,
-      baseAmount: breakdown.baseAmount,
-      taxRate: breakdown.taxRate,
-      taxAmount: breakdown.taxAmount,
-      status: 'Pagada',
-      paidAt: paidDate.toISOString(),
-      paymentMethod: methods[(monthsAgo - 1) % methods.length],
-    });
-  }
-
-  if (!includePending) {
-    return paidInvoices;
-  }
-
-  const currentIssue = new Date(baseDate.getFullYear(), baseDate.getMonth(), 1);
-  const currentMonthLabel = MONTH_NAMES_ES[currentIssue.getMonth()];
-  const currentYear = currentIssue.getFullYear();
-  const pendingInvoice: BillingInvoice = {
-    id: `sim-inv-${currentYear}-${String(currentIssue.getMonth() + 1).padStart(2, '0')}`,
-    number: `RP-${currentYear}-${String(6).padStart(4, '0')}`,
-    date: formatTodaySpanishDate(currentIssue),
-    dueDate: formatDueDateSpanish(15, currentIssue),
-    concept: `Acceso Plan Premium RastreaPisos (${currentMonthLabel} ${currentYear})`,
+  return {
+    id: `sim-inv-${year}-${String(issueDate.getMonth() + 1).padStart(2, '0')}`,
+    number: `RP-${year}-0001`,
+    date: formatTodaySpanishDate(issueDate),
+    dueDate: formatDueDateSpanish(15, issueDate),
+    concept: `Acceso Plan Premium RastreaPisos (${monthLabel} ${year})`,
     amount: PREMIUM_MONTHLY_PRICE,
     baseAmount: breakdown.baseAmount,
     taxRate: breakdown.taxRate,
     taxAmount: breakdown.taxAmount,
-    status: 'Pendiente',
+    status: 'Pagada',
+    paidAt: paidDate.toISOString(),
+    paymentMethod: 'Tarjeta',
   };
+}
 
-  return [pendingInvoice, ...paidInvoices];
+export function isSimulatedInvoice(invoice: BillingInvoice): boolean {
+  return typeof invoice.id === 'string' && invoice.id.startsWith('sim-inv-');
+}
+
+export function normalizeInvoicesForPlan(
+  invoices: BillingInvoice[],
+  plan: UserPlan,
+  isAdmin: boolean,
+  baseDate = new Date()
+): BillingInvoice[] {
+  const realInvoices = invoices.filter((inv) => !isSimulatedInvoice(inv));
+  if (realInvoices.length > 0) {
+    return realInvoices;
+  }
+
+  if (!isAdmin && plan === 'freemium') {
+    return [];
+  }
+
+  const simulatedPaid = invoices
+    .filter((inv) => isSimulatedInvoice(inv) && inv.status === 'Pagada')
+    .sort((a, b) => {
+      const msA = parseInvoicePaymentDateMs(a) ?? 0;
+      const msB = parseInvoicePaymentDateMs(b) ?? 0;
+      return msB - msA;
+    });
+
+  if (simulatedPaid.length > 0) {
+    return [simulatedPaid[0]];
+  }
+
+  return [createSingleSamplePaidInvoice(baseDate)];
+}
+
+export function createSampleInvoices(
+  baseDate = new Date(),
+  includePending = true
+): BillingInvoice[] {
+  if (includePending) {
+    return [];
+  }
+  return [createSingleSamplePaidInvoice(baseDate)];
 }
 
 function escapeHtml(value: string): string {

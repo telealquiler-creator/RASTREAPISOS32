@@ -51,9 +51,11 @@ export function getRoleStyleTokens(
   roleLabel: string,
   isPremium: boolean
 ): RoleStyleTokens {
-  switch (roleLabel.trim().toLowerCase()) {
-    case 'central':
-      return ROLE_STYLES.central;
+  const normalized = roleLabel.trim().toLowerCase();
+  if (normalized === 'central' || normalized.startsWith('central ') || normalized.includes('admin')) {
+    return ROLE_STYLES.central;
+  }
+  switch (normalized) {
     case 'distribuidor':
       return ROLE_STYLES.distribuidor;
     case 'afiliado':

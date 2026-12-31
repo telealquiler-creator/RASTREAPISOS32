@@ -8,6 +8,7 @@ export interface UnifiedPropertyRecord extends PropertyListing {
   ownerUid?: string;
   ownerEmail?: string;
   ownerStatus?: OwnerPropertyStatus;
+  photosCount?: number;
 }
 
 export interface OwnerPropertyDraft {
@@ -97,6 +98,146 @@ export function maskSpanishPhone(raw: string): string {
   const digits = raw.replace(/\D/g, '').slice(-9);
   if (digits.length < 9) return raw.trim();
   return `${digits.slice(0, 3)} ${digits.slice(3, 6)} xxx`;
+}
+
+export interface ExtractedPropertyScreenshotData {
+  operation?: string;
+  type?: string;
+  price?: string;
+  city?: string;
+  province?: string;
+  neighborhood?: string;
+  street?: string;
+  streetNumber?: string;
+  areaSqm?: string;
+  rooms?: string;
+  bathrooms?: string;
+  hasElevator?: boolean | null;
+  isFurnished?: boolean | null;
+  hasTerrace?: boolean | null;
+  hasAirConditioning?: boolean | null;
+  advertiserName?: string;
+  phoneFull?: string;
+  description?: string;
+  isParticular?: boolean | null;
+  summary?: string;
+}
+
+function normalizeDigits(raw: string | undefined): string {
+  if (!raw) return '';
+  return raw.replace(/[^\d]/g, '');
+}
+
+function normalizeOperation(raw: string | undefined): ListingOperation | null {
+  const clean = (raw || '').trim().toLowerCase();
+  if (!clean) return null;
+  if (clean.includes('venta') || clean.includes('compra')) return 'Venta';
+  if (clean.includes('alquil')) return 'Alquiler';
+  return null;
+}
+
+function normalizePropertyType(raw: string | undefined): PropertyType | null {
+  const clean = (raw || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (!clean) return null;
+  if (clean.includes('habitac')) return 'Habitación';
+  if (clean.includes('estudio') || clean.includes('loft')) return 'Estudio';
+  if (clean.includes('atico')) return 'Ático';
+  if (clean.includes('piso') || clean.includes('vivienda') || clean.includes('apart')) {
+    return 'Piso';
+  }
+  return null;
+}
+
+export function applyExtractedScreenshotToDraft(
+  current: OwnerPropertyDraft,
+  extracted: ExtractedPropertyScreenshotData
+): { next: OwnerPropertyDraft; filledFields: string[] } {
+  const next: OwnerPropertyDraft = { ...current };
+  const filledFields: string[] = [];
+
+  const op = normalizeOperation(extracted.operation);
+  if (op) {
+    next.operation = op;
+    filledFields.push('Operación');
+  }
+  const propType = normalizePropertyType(extracted.type);
+  if (propType) {
+    next.type = propType;
+    filledFields.push('Tipo');
+  }
+  const priceDigits = normalizeDigits(extracted.price);
+  if (priceDigits && Number(priceDigits) >= 50) {
+    next.price = priceDigits;
+    filledFields.push('Precio');
+  }
+  if (extracted.city?.trim()) {
+    next.city = extracted.city.trim();
+    filledFields.push('Localidad');
+  }
+  if (extracted.province?.trim()) {
+    next.province = extracted.province.trim();
+    filledFields.push('Provincia');
+  }
+  if (extracted.neighborhood?.trim()) {
+    next.neighborhood = extracted.neighborhood.trim();
+    filledFields.push('Barrio');
+  }
+  if (extracted.street?.trim()) {
+    next.street = extracted.street.trim();
+    filledFields.push('Calle');
+  }
+  if (extracted.streetNumber?.trim()) {
+    next.streetNumber = extracted.streetNumber.trim();
+  }
+  const areaDigits = normalizeDigits(extracted.areaSqm);
+  if (areaDigits && Number(areaDigits) >= 8) {
+    next.areaSqm = areaDigits;
+    filledFields.push('m²');
+  }
+  const roomsDigits = normalizeDigits(extracted.rooms);
+  if (roomsDigits && Number(roomsDigits) >= 1) {
+    next.rooms = roomsDigits;
+    filledFields.push('Habitaciones');
+  }
+  const bathsDigits = normalizeDigits(extracted.bathrooms);
+  if (bathsDigits && Number(bathsDigits) >= 1) {
+    next.bathrooms = bathsDigits;
+    filledFields.push('Baños');
+  }
+  if (typeof extracted.hasElevator === 'boolean') {
+    next.hasElevator = extracted.hasElevator;
+  }
+  if (typeof extracted.isFurnished === 'boolean') {
+    next.isFurnished = extracted.isFurnished;
+  }
+  if (typeof extracted.hasTerrace === 'boolean') {
+    next.hasTerrace = extracted.hasTerrace;
+  }
+  if (typeof extracted.hasAirConditioning === 'boolean') {
+    next.hasAirConditioning = extracted.hasAirConditioning;
+  }
+  if (extracted.advertiserName?.trim()) {
+    next.advertiserName = extracted.advertiserName.trim();
+    filledFields.push('Contacto');
+  }
+  const phoneDigits = normalizeDigits(extracted.phoneFull);
+  if (phoneDigits.length >= 9) {
+    next.phoneFull = extracted.phoneFull!.trim();
+    filledFields.push('Teléfono');
+  }
+  if (extracted.description?.trim()) {
+    next.description = extracted.description.trim();
+    filledFields.push('Descripción');
+  }
+  if (extracted.isParticular === true) {
+    next.confirmParticular = true;
+  }
+
+  return { next, filledFields };
 }
 
 export function formatSpanishDateDDMMYYYY(date: Date = new Date()): string {

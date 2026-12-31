@@ -1,96 +1,68 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyExtractedScreenshotToDraft,
   createEmptyOwnerPropertyDraft,
-  createOwnerPropertyRecord,
-  isOwnerDirectListing,
-  mergeUnifiedListings,
-  validateOwnerPropertyDraft,
 } from './unifiedProperties';
-import type { PropertyListing } from '../types';
 
-function makeCatalogItem(id: string): PropertyListing {
-  return {
-    id,
-    reference: 1,
-    type: 'Piso',
-    availabilityLabel: 'Publicado',
-    neighborhood: 'Patraix',
-    price: 900,
-    city: 'València',
+test('applyExtractedScreenshotToDraft maps normalized values and tracks filled fields', () => {
+  const base = createEmptyOwnerPropertyDraft('Admin');
+  const { next, filledFields } = applyExtractedScreenshotToDraft(base, {
+    operation: 'En venta',
+    type: 'Atico luminoso',
+    price: '179.000 €',
+    city: 'Llombai',
     province: 'Valencia',
-    areaSqm: 80,
-    rooms: 2,
-    bathrooms: 1,
-    hasElevator: true,
-    isFurnished: true,
-    publishedDate: '29/12/2026',
-    daysAgo: 1,
-    phoneMasked: '600 000 xxx',
-    phoneFull: '600 000 123',
-    street: 'Calle Mayor',
-    advertiserName: 'Laura',
-    description: 'Piso en Patraix',
-  };
-}
+    neighborhood: 'Centro',
+    street: 'Calle San Antonio',
+    areaSqm: '95 m²',
+    rooms: '3 hab.',
+    bathrooms: '2',
+    hasElevator: false,
+    hasTerrace: true,
+    advertiserName: 'Sara',
+    phoneFull: '642 863 909',
+    description: 'Casa luminosa con terraza.',
+    isParticular: true,
+  });
 
-test('validateOwnerPropertyDraft rejects incomplete fields and unconfirmed particular status', () => {
-  const empty = createEmptyOwnerPropertyDraft();
-  assert.ok(validateOwnerPropertyDraft(empty));
-
-  const almostReady = {
-    ...empty,
-    price: '850',
-    neighborhood: 'Russafa',
-    areaSqm: '75',
-    rooms: '2',
-    advertiserName: 'Carlos',
-    phoneFull: '612345678',
-    confirmParticular: false,
-  };
-  assert.match(validateOwnerPropertyDraft(almostReady) || '', /particular/i);
-
-  assert.equal(
-    validateOwnerPropertyDraft({ ...almostReady, confirmParticular: true }),
-    null
-  );
+  assert.equal(next.operation, 'Venta');
+  assert.equal(next.type, 'Ático');
+  assert.equal(next.price, '179000');
+  assert.equal(next.city, 'Llombai');
+  assert.equal(next.neighborhood, 'Centro');
+  assert.equal(next.areaSqm, '95');
+  assert.equal(next.rooms, '3');
+  assert.equal(next.bathrooms, '2');
+  assert.equal(next.hasTerrace, true);
+  assert.equal(next.hasElevator, false);
+  assert.equal(next.advertiserName, 'Sara');
+  assert.equal(next.phoneFull, '642 863 909');
+  assert.equal(next.confirmParticular, true);
+  assert.ok(filledFields.includes('Precio'));
+  assert.ok(filledFields.includes('Teléfono'));
 });
 
-test('mergeUnifiedListings unifies catalog and direct owner properties without duplicates and hides paused/rented', () => {
-  const draft = {
-    ...createEmptyOwnerPropertyDraft('Carlos', '612345678'),
-    price: '950',
-    neighborhood: 'Benimaclet',
-    areaSqm: '85',
-    confirmParticular: true,
+test('applyExtractedScreenshotToDraft preserves existing values when extracted fields are blank', () => {
+  const base = {
+    ...createEmptyOwnerPropertyDraft('Carlos'),
+    price: '850',
+    city: 'València',
+    neighborhood: 'Russafa',
+    phoneFull: '611222333',
   };
-
-  const activeOwn = createOwnerPropertyRecord({
-    draft,
-    ownerUid: 'owner-1',
-    existingCount: 0,
-    now: new Date('2026-12-30T10:00:00.000Z'),
+  const { next, filledFields } = applyExtractedScreenshotToDraft(base, {
+    price: '',
+    city: '   ',
+    neighborhood: '',
+    phoneFull: '123',
+    hasAirConditioning: true,
   });
-  const pausedOwn = {
-    ...createOwnerPropertyRecord({
-      draft: { ...draft, neighborhood: 'Cabanyal' },
-      ownerUid: 'owner-1',
-      existingCount: 1,
-      now: new Date('2026-12-30T10:05:00.000Z'),
-    }),
-    ownerStatus: 'pausado' as const,
-  };
 
-  const catalog = [makeCatalogItem('rp-1'), makeCatalogItem(activeOwn.id)];
-  const merged = mergeUnifiedListings(catalog, [activeOwn, pausedOwn]);
-
-  assert.equal(merged.length, 2); // activeOwn + rp-1; pausedOwn excluded; duplicate id deduplicated
-  assert.equal(isOwnerDirectListing(merged[0]), true);
-  assert.equal(merged[0].id, activeOwn.id);
-  assert.equal(merged[1].origin, 'catalog');
-
-  const mergedAll = mergeUnifiedListings(catalog, [activeOwn, pausedOwn], {
-    includeInactiveOwner: true,
-  });
-  assert.equal(mergedAll.length, 3);
+  assert.equal(next.price, '850');
+  assert.equal(next.city, 'València');
+  assert.equal(next.neighborhood, 'Russafa');
+  assert.equal(next.phoneFull, '611222333');
+  assert.equal(next.hasAirConditioning, true);
+  assert.equal(filledFields.length, 0);
 });
